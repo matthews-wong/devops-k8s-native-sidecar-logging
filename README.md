@@ -27,3 +27,23 @@ forwards it to stdout (a stand-in for a real shipper).
 ```sh
 make validate
 ```
+
+`make validate` runs three things:
+
+1. `kubeconform -strict` against Kubernetes 1.33 (override with `K8S_VERSION`).
+2. `scripts/check_sidecar.py`, which fails if an init container is missing
+   `restartPolicy: Always` or a `startupProbe`, or if any container lacks
+   resource limits, a read-only root filesystem or dropped capabilities.
+3. The unit tests, using only `python3 -m unittest` and PyYAML.
+
+Requires `kubeconform` on the PATH. There is no cluster in the loop, so
+runtime behaviour (start order, shutdown order) is not exercised here.
+
+## Notes
+
+- Native sidecars need Kubernetes 1.29+ with the `SidecarContainers` gate, on
+  by default since 1.29 and GA in 1.33. Older clusters reject the field.
+- The images are pinned by tag (`busybox:1.36.1`), not digest. Pin a digest
+  before using a real shipper image.
+- The namespace enforces the `restricted` Pod Security level, which is why both
+  containers run non-root with a `RuntimeDefault` seccomp profile.
