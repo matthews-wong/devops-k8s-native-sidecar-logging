@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sidecar-logging
+  labels:
+    app.kubernetes.io/part-of: sidecar-logging
+    pod-security.kubernetes.io/enforce: restricted
