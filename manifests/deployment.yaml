@@ -1,0 +1,89 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: sidecar-logging
+  labels: &labels
+    app.kubernetes.io/name: orders-api
+    app.kubernetes.io/instance: orders-api
+    app.kubernetes.io/version: "1.36"
+    app.kubernetes.io/component: api
+    app.kubernetes.io/part-of: sidecar-logging
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: orders-api
+      app.kubernetes.io/instance: orders-api
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      serviceAccountName: orders-api
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # restartPolicy: Always makes this a native sidecar: it starts first,
+        # must be ready before the app starts, and outlives the app on shutdown.
+        - name: log-shipper
+          image: busybox:1.36.1
+          imagePullPolicy: IfNotPresent
+          restartPolicy: Always
+          command: ["/bin/sh", "-c"]
+          # touch first: tail -F would otherwise retry until the app creates it.
+          args: ['touch "$LOG_FILE" && exec tail -n +1 -F "$LOG_FILE"']
+          envFrom:
+            - configMapRef:
+                name: orders-api-logging
+          startupProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -f "$LOG_FILE"']
+            periodSeconds: 1
+            failureThreshold: 10
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 50m, memory: 32Mi }
+          securityContext: &hardened
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: app-logs
+              mountPath: /var/log/app
+      containers:
+        - name: app
+          image: busybox:1.36.1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - 'while true; do echo "$(date -u +%FT%TZ) level=info msg=heartbeat" >> "$LOG_FILE"; sleep 5; done'
+          envFrom:
+            - configMapRef:
+                name: orders-api-logging
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -n "$(find "$LOG_FILE" -mmin -1)"']
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", 'test -s "$LOG_FILE"']
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext: *hardened
+          volumeMounts:
+            - name: app-logs
+              mountPath: /var/log/app
+      volumes:
+        - name: app-logs
+          emptyDir:
+            sizeLimit: 64Mi
